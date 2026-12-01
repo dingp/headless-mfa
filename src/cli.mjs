@@ -25,6 +25,7 @@ import {
   suspectedStorageCredentials,
   uniqueAuthorizationHeaders,
 } from './lib.mjs';
+import { navigateToTarget } from './navigation.mjs';
 
 const PROJECT_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const DEFAULT_STATE_DIR = resolve(PROJECT_ROOT, '.state');
@@ -49,6 +50,8 @@ Common options:
 
 Login options:
   --login-url URL       Browser authentication entry point (default: --url)
+  --expected-redirect-url URL
+                        Confirm the new protected URL before accepting a host redirect
 
 Token options:
   --format FORMAT       header, value, json, or netscape (default: header)
@@ -87,7 +90,7 @@ function parseArguments(argv) {
   const booleanOptions = new Set(['headful', 'show-secrets']);
   const repeatableOptions = new Set(['header', 'clear-cookie', 'clear-storage']);
   const allowedOptions = {
-    login: new Set(['url', 'state-dir', 'timeout', 'login-url']),
+    login: new Set(['url', 'state-dir', 'timeout', 'login-url', 'expected-redirect-url']),
     token: new Set(['url', 'state-dir', 'timeout', 'headful', 'format', 'name', 'output']),
     refresh: new Set([
       'url',
@@ -250,24 +253,6 @@ function attachAuthorizationCapture(context, target) {
   return authorization;
 }
 
-async function navigateToTarget(page, target, timeout) {
-  const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout });
-  await page.waitForLoadState('networkidle', { timeout: Math.min(timeout, 5_000) }).catch(() => {});
-
-  const finalUrl = new URL(page.url());
-  if (finalUrl.origin !== target.origin) {
-    throw new AuthenticationRequiredError(
-      `SSO login is required; navigation ended at ${finalUrl.href}. Run "headless-mfa login".`,
-    );
-  }
-  if (!response || response.status() >= 400) {
-    throw new AuthenticationRequiredError(
-      `The protected site returned HTTP ${response?.status() ?? 'unknown'}. Run "headless-mfa login".`,
-    );
-  }
-  return response;
-}
-
 async function browserStorage(page) {
   return page.evaluate(() => {
     const local = [];
@@ -296,6 +281,9 @@ async function runLogin(config, options) {
     throw new CliError('The login command requires an interactive terminal for the manual MFA step.');
   }
   const loginUrl = normalizeHttpsUrl(options['login-url'] ?? config.target.href, 'login URL');
+  const expectedRedirectUrl = options['expected-redirect-url']
+    ? normalizeHttpsUrl(options['expected-redirect-url'], 'expected redirect URL')
+    : undefined;
 
   return withBrowser(config, false, async (context) => {
     const page = context.pages()[0] ?? (await context.newPage());
@@ -316,8 +304,13 @@ async function runLogin(config, options) {
         try {
           // Preserve session-only IdP cookies before navigating away or closing Chromium.
           await saveBrowserState(context, config);
-          await navigateToTarget(page, config.target, config.timeout);
+          const verified = await navigateToTarget(page, config.target, config.timeout, {
+            expectedUrl: expectedRedirectUrl,
+          });
           await saveBrowserState(context, config);
+          if (verified.target.origin !== config.target.origin) {
+            log(`Protected URL redirects to ${verified.target.href}; use this URL with --url for future commands.`);
+          }
           log(`Authenticated browser state saved in ${config.stateDir}`);
           return;
         } catch (error) {
@@ -437,7 +430,7 @@ async function runInspect(config, options) {
   return withBrowser(config, !config.headful, async (context) => {
     const authorization = attachAuthorizationCapture(context, config.target);
     const page = context.pages()[0] ?? (await context.newPage());
-    const response = await navigateToTarget(page, config.target, config.timeout);
+    const { response } = await navigateToTarget(page, config.target, config.timeout);
     await page.waitForTimeout(500);
     const bundle = await collectCredentials(context, page, config.target, authorization);
     await saveBrowserState(context, config);
