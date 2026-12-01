@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AuthenticationRequiredError } from '../src/lib.mjs';
+import { AuthenticationRequiredError, CliError } from '../src/lib.mjs';
 import { navigateToTarget } from '../src/navigation.mjs';
 
 function redirectingPage(target, redirectLocation, finalUrl, secondFinalUrl = finalUrl) {
@@ -35,7 +35,9 @@ test('login verifies a redirected instance with a second navigation', async () =
   const redirected = 'https://new.example.com/navpage.do';
   const page = redirectingPage(target, redirected, 'https://new.example.com/now/nav/ui/home');
 
-  const verified = await navigateToTarget(page, target, 10_000, true);
+  const verified = await navigateToTarget(page, target, 10_000, {
+    expectedUrl: new URL(redirected),
+  });
   assert.equal(verified.target.href, redirected);
   assert.deepEqual(page.requests, [target.href, redirected]);
 });
@@ -49,8 +51,42 @@ test('login does not accept a redirect to an SSO login path', async () => {
   );
 
   await assert.rejects(
-    navigateToTarget(page, target, 10_000, true),
+    navigateToTarget(page, target, 10_000, {
+      expectedUrl: new URL('https://new.example.com/navpage.do'),
+    }),
     AuthenticationRequiredError,
+  );
+  assert.deepEqual(page.requests, [target.href]);
+});
+
+test('login rejects a same-path SSO redirect without a confirmed destination', async () => {
+  const target = new URL('https://old.example.com/');
+  const page = redirectingPage(
+    target,
+    'https://sso.example.com/',
+    'https://sso.example.com/login',
+  );
+
+  await assert.rejects(
+    navigateToTarget(page, target, 10_000, {}),
+    (error) => error instanceof CliError && /--expected-redirect-url/.test(error.message),
+  );
+  assert.deepEqual(page.requests, [target.href]);
+});
+
+test('login rejects a same-path SSO redirect that differs from the confirmed application', async () => {
+  const target = new URL('https://old.example.com/');
+  const page = redirectingPage(
+    target,
+    'https://sso.example.com/',
+    'https://sso.example.com/login',
+  );
+
+  await assert.rejects(
+    navigateToTarget(page, target, 10_000, {
+      expectedUrl: new URL('https://new.example.com/'),
+    }),
+    (error) => error instanceof CliError && /expected https:\/\/new\.example\.com\//.test(error.message),
   );
   assert.deepEqual(page.requests, [target.href]);
 });
@@ -66,7 +102,7 @@ test('login rejects a redirected instance that fails its second verification', a
   );
 
   await assert.rejects(
-    navigateToTarget(page, target, 10_000, true),
+    navigateToTarget(page, target, 10_000, { expectedUrl: new URL(redirected) }),
     AuthenticationRequiredError,
   );
   assert.deepEqual(page.requests, [target.href, redirected]);
