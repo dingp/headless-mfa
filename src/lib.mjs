@@ -55,6 +55,38 @@ export function resolveFetchUrl(target, value) {
   return url;
 }
 
+export async function redirectedInstanceUrl(response, target, finalUrl) {
+  if (!response || finalUrl.protocol !== 'https:' || finalUrl.origin === target.origin) {
+    return undefined;
+  }
+
+  let firstRequest = response.request();
+  while (firstRequest.redirectedFrom()) firstRequest = firstRequest.redirectedFrom();
+  if (firstRequest.url() !== target.href) return undefined;
+
+  const firstResponse = await firstRequest.response();
+  if (![301, 302, 303, 307, 308].includes(firstResponse?.status())) return undefined;
+  const location = firstResponse.headers().location;
+  if (!location) return undefined;
+
+  let redirected;
+  try {
+    redirected = new URL(location, target);
+  } catch {
+    return undefined;
+  }
+  if (
+    redirected.protocol !== 'https:' ||
+    redirected.origin === target.origin ||
+    redirected.origin !== finalUrl.origin ||
+    redirected.pathname !== target.pathname ||
+    redirected.search !== target.search
+  ) {
+    return undefined;
+  }
+  return redirected;
+}
+
 export function parseHeader(value) {
   const separator = value.indexOf(':');
   if (separator < 1) {

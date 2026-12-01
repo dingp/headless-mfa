@@ -10,6 +10,7 @@ import {
   decodeJwtMetadata,
   normalizeHttpsUrl,
   parseDuration,
+  redirectedInstanceUrl,
   resolveFetchUrl,
   secureWrite,
   suspectedStorageCredentials,
@@ -28,6 +29,39 @@ test('URLs are restricted to HTTPS and fetches are same-origin', () => {
   assert.equal(resolveFetchUrl(target, '/api/search').href, 'https://grafana-mfa.nersc.gov/api/search');
   assert.throws(() => normalizeHttpsUrl('http://grafana-mfa.nersc.gov'), /HTTPS/);
   assert.throws(() => resolveFetchUrl(target, 'https://example.org/steal'), /Refusing/);
+});
+
+test('login can verify a protected URL after a same-path instance redirect', async () => {
+  const target = normalizeHttpsUrl('https://old.example.com/navpage.do');
+  const firstResponse = {
+    status: () => 302,
+    headers: () => ({ location: 'https://new.example.com/navpage.do' }),
+  };
+  const firstRequest = {
+    url: () => target.href,
+    redirectedFrom: () => null,
+    response: async () => firstResponse,
+  };
+  const finalResponse = { request: () => ({ redirectedFrom: () => firstRequest }) };
+
+  assert.equal(
+    (await redirectedInstanceUrl(finalResponse, target, new URL('https://new.example.com/now/nav/ui/home')))?.href,
+    'https://new.example.com/navpage.do',
+  );
+  assert.equal(
+    await redirectedInstanceUrl(finalResponse, target, new URL('https://sso.example.com/login')),
+    undefined,
+  );
+  firstResponse.headers = () => ({ location: 'https://new.example.com/login' });
+  assert.equal(
+    await redirectedInstanceUrl(finalResponse, target, new URL('https://new.example.com/login')),
+    undefined,
+  );
+  firstResponse.headers = () => ({ location: 'http://new.example.com/navpage.do' });
+  assert.equal(
+    await redirectedInstanceUrl(finalResponse, target, new URL('https://new.example.com/navpage.do')),
+    undefined,
+  );
 });
 
 test('cookie serializers preserve values and curl-compatible HttpOnly markers', () => {

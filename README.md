@@ -98,6 +98,11 @@ MFA prompts in that browser only. When the protected page is fully loaded,
 return to the terminal and press Enter. The command verifies the protected
 origin and saves the browser state.
 
+If the protected URL redirects to a new HTTPS host while preserving its path
+and query, `login` verifies the redirected URL and reports it. Use the reported
+URL with `--url` for later `token`, `fetch`, and `inspect` commands. Redirects
+to another path remain subject to the normal SSO verification.
+
 If the instance requires an explicit login path, use:
 
 ```bash

@@ -25,6 +25,7 @@ import {
   suspectedStorageCredentials,
   uniqueAuthorizationHeaders,
 } from './lib.mjs';
+import { navigateToTarget } from './navigation.mjs';
 
 const PROJECT_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const DEFAULT_STATE_DIR = resolve(PROJECT_ROOT, '.state');
@@ -250,24 +251,6 @@ function attachAuthorizationCapture(context, target) {
   return authorization;
 }
 
-async function navigateToTarget(page, target, timeout) {
-  const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout });
-  await page.waitForLoadState('networkidle', { timeout: Math.min(timeout, 5_000) }).catch(() => {});
-
-  const finalUrl = new URL(page.url());
-  if (finalUrl.origin !== target.origin) {
-    throw new AuthenticationRequiredError(
-      `SSO login is required; navigation ended at ${finalUrl.href}. Run "headless-mfa login".`,
-    );
-  }
-  if (!response || response.status() >= 400) {
-    throw new AuthenticationRequiredError(
-      `The protected site returned HTTP ${response?.status() ?? 'unknown'}. Run "headless-mfa login".`,
-    );
-  }
-  return response;
-}
-
 async function browserStorage(page) {
   return page.evaluate(() => {
     const local = [];
@@ -316,8 +299,11 @@ async function runLogin(config, options) {
         try {
           // Preserve session-only IdP cookies before navigating away or closing Chromium.
           await saveBrowserState(context, config);
-          await navigateToTarget(page, config.target, config.timeout);
+          const verified = await navigateToTarget(page, config.target, config.timeout, true);
           await saveBrowserState(context, config);
+          if (verified.target.origin !== config.target.origin) {
+            log(`Protected URL redirects to ${verified.target.href}; use this URL with --url for future commands.`);
+          }
           log(`Authenticated browser state saved in ${config.stateDir}`);
           return;
         } catch (error) {
@@ -437,7 +423,7 @@ async function runInspect(config, options) {
   return withBrowser(config, !config.headful, async (context) => {
     const authorization = attachAuthorizationCapture(context, config.target);
     const page = context.pages()[0] ?? (await context.newPage());
-    const response = await navigateToTarget(page, config.target, config.timeout);
+    const { response } = await navigateToTarget(page, config.target, config.timeout);
     await page.waitForTimeout(500);
     const bundle = await collectCredentials(context, page, config.target, authorization);
     await saveBrowserState(context, config);
