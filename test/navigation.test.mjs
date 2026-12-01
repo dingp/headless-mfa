@@ -33,7 +33,7 @@ function redirectingPage(target, redirectLocation, finalUrl, secondFinalUrl = fi
 test('login verifies a redirected instance with a second navigation', async () => {
   const target = new URL('https://old.example.com/navpage.do');
   const redirected = 'https://new.example.com/navpage.do';
-  const page = redirectingPage(target, redirected, 'https://new.example.com/now/nav/ui/home');
+  const page = redirectingPage(target, `${redirected}#home`, 'https://new.example.com/now/nav/ui/home');
 
   const verified = await navigateToTarget(page, target, 10_000, {
     expectedUrl: new URL(redirected),

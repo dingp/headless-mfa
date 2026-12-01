@@ -62,6 +62,11 @@ test('login can verify a protected URL after a same-path instance redirect', asy
     await redirectedInstanceUrl(finalResponse, target, new URL('https://new.example.com/navpage.do')),
     undefined,
   );
+  firstResponse.headers = () => ({ location: 'https://new.example.com/navpage.do#home' });
+  assert.equal(
+    (await redirectedInstanceUrl(finalResponse, target, new URL('https://new.example.com/navpage.do#home')))?.href,
+    'https://new.example.com/navpage.do',
+  );
 });
 
 test('cookie serializers preserve values and curl-compatible HttpOnly markers', () => {

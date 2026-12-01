@@ -84,6 +84,7 @@ export async function redirectedInstanceUrl(response, target, finalUrl) {
   ) {
     return undefined;
   }
+  redirected.hash = '';
   return redirected;
 }
 
